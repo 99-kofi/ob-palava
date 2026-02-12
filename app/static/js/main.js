@@ -13,10 +13,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const splash = document.getElementById('splash-screen');
     const mainApp = document.getElementById('app-main');
 
+    const hasVisited = sessionStorage.getItem('opalava_seen_intro') === '1';
+    const introDelayMs = hasVisited ? 150 : 900;
+
     setTimeout(() => {
         splash.classList.add('fade-out');
         mainApp.classList.add('fade-in-visible');
-    }, 3500); // 3.5 seconds cinematic intro
+        sessionStorage.setItem('opalava_seen_intro', '1');
+    }, introDelayMs);
 
     // Fetch stats on load
     fetchStats();

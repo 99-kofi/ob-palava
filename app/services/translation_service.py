@@ -5,6 +5,7 @@ import os
 class TranslationService:
     def __init__(self):
         self.gemini = GeminiService()
+        self.low_latency_mode = os.environ.get("LOW_LATENCY_MODE", "true").lower() == "true"
         self.gradio_client = None
         try:
             print("Initializing Gradio Client for Willie999/obalapalava-demo...")
@@ -14,21 +15,25 @@ class TranslationService:
             print(f"Warning: Could not initialize Gradio Client. Runing in offline/mock mode. Error: {e}")
 
     def translate(self, text, direction, variant):
-        # 1. Context Interpretation
-        try:
-            context = self.gemini.interpret_context(text, direction, variant)
-        except Exception as e:
-            print(f"Gemini Context Warning: {e}")
-            context = {"normalized_text": text, "tone": "unknown", "detected_variant": variant}
-            
-        source_text = context.get('normalized_text', text)
+        # In low-latency mode we avoid extra LLM round-trips for context parsing.
+        context = {"normalized_text": text, "tone": "unknown", "detected_variant": variant}
+        source_text = text
+        if not self.low_latency_mode:
+            try:
+                context = self.gemini.interpret_context(text, direction, variant)
+                source_text = context.get('normalized_text', text)
+            except Exception as e:
+                print(f"Gemini Context Warning: {e}")
         
         # 2. Translation Routing
         try:
             # ONLY use Gradio for Pidgin -> English (Nigerian Variant)
             if direction == 'pidgin_to_en' and variant == 'nigeria':
                 raw_translation = self._force_gradio_translation(source_text)
-                translated_text = self._refine_pidgin_to_en_translation(source_text, raw_translation, variant)
+                if self.low_latency_mode:
+                    translated_text = raw_translation
+                else:
+                    translated_text = self._refine_pidgin_to_en_translation(source_text, raw_translation, variant)
             elif direction == 'pidgin_to_en' and variant == 'ghana':
                 # For Ghana Pidgin -> English, use Gemini directly for better results
                 translated_text = self._force_gemini_to_english_translation(source_text, variant)
@@ -49,7 +54,11 @@ class TranslationService:
             "E be like say network dey slow, abeg try again small time."
         ]
         
-        if direction == 'en_to_pidgin' and translated_text not in friendly_errors:
+        if (
+            direction == 'en_to_pidgin'
+            and translated_text not in friendly_errors
+            and not self.low_latency_mode
+        ):
             try:
                 final_text = self.gemini.post_process(translated_text, variant)
             except Exception as e:
